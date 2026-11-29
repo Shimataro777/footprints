@@ -1927,3 +1927,10 @@ linear-gradient(180deg, rgba(0,0,0,.34), rgba(0,0,0,.56))
 - 並べ方（2列・正方形）は変えていない。理由は ImagesField の上の説明のとおり
 - 組み立ては 3.1.0 と同じ `/opt/npm-tools/node_modules` の道具。3.3.0 の App.jsx を組み立てると配っていた app.js と**1バイトも違わない**ことを確かめてから組み立てた
 
+## 3.5.0 横向きで記録をレンガのように並べる
+
+- `BrickList`（RecordCard のすぐ上）：`BRICK_WIDE_MQ`（幅1024px以上、または横向きで幅640px以上）のとき2列。札を前から順に「短いほうの列」の下へ置き、すき間は `BRICK_GAP`（10px）で上下左右そろえる
+- 位置は left / top を要素へ直に当てる（transform は ft-seq の出てくる動きとぶつかる）。高さが変わったら ResizeObserver で置き直す
+- 前の `space-y-2.5 lg:grid lg:grid-cols-2` は6か所とも BrickList に置きかえた。**新しく記録の一覧を作るときも BrickList を使うこと**。空のときの知らせは BrickList の外に出した
+- 横向きでは `.ft-wide`（ヘッダ・中身・下のタブ）を 64rem まで広げる（`<style>` の中の @media）。重なる画面（max-w-2xl）はそのまま
+

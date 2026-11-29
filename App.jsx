@@ -6058,7 +6058,7 @@ function TopChrome({ children }) {
     <>
       <div aria-hidden="true" style={{ height: h }} />
       <div ref={boxRef} className="ft-topchrome ft-page">
-        <div className="max-w-lg lg:max-w-5xl mx-auto">{children}</div>
+        <div className="max-w-lg lg:max-w-5xl mx-auto ft-wide">{children}</div>
       </div>
     </>
   );
@@ -6876,6 +6876,79 @@ function hitSnippets(r, word) {
 /* 記録の札。
    hit ＝ 言葉で探したときの語（当たった語を塗り、札に見えていない場所に当たったときは抜き出しを出す）。
    selectMode / selected / onLongPress ＝ 長押しで選ぶモード（探す画面の結果で、まとめて消すときに使う） */
+/* 記録の札をレンガのように並べる（3.5.0〜）。
+   横向き（幅640px以上）と、幅1024px以上のときは2列。縦向きの電話はいままでどおり1列。
+   ・2列のときは、札を1枚ずつ「いま短いほうの列」の下へ積む。上下も左右も、すき間はいつも BRICK_GAP（10px）。
+     以前の lg:grid は行の高さがそろうため、短い札の下に大きな穴があいていた
+   ・**並びの順（新しい順など）は変えないこと。** 札は前から順に置くので、左上→右上→短いほうの下…と読める
+   ・**位置は transform で動かさないこと。** ft-seq の出てくる動き（translateY）とぶつかる。left / top で置く
+   ・写真の読み込みなどで札の高さが変わったら、ResizeObserver で置き直す。位置は React の状態にせず、要素へ直に当てる
+   ・子は1つずつ div で包む（ft-seq の nth-child はこの包みに効く） */
+const BRICK_GAP = 10;
+const BRICK_WIDE_MQ = "(min-width: 1024px), (orientation: landscape) and (min-width: 640px)";
+function useBrickWide() {
+  const get = () => { try { return !!(window.matchMedia && window.matchMedia(BRICK_WIDE_MQ).matches); } catch (e) { return false; } };
+  const [wide, setWide] = useState(get);
+  useEffect(() => {
+    let mq = null;
+    try { mq = window.matchMedia(BRICK_WIDE_MQ); } catch (e) { return undefined; }
+    const on = () => setWide(mq.matches);
+    on();
+    if (mq.addEventListener) mq.addEventListener("change", on); else if (mq.addListener) mq.addListener(on);
+    return () => { if (mq.removeEventListener) mq.removeEventListener("change", on); else if (mq.removeListener) mq.removeListener(on); };
+  }, []);
+  return wide;
+}
+function BrickList({ children, className = "" }) {
+  const wide = useBrickWide();
+  const boxRef = useRef(null);
+  const items = React.Children.toArray(children).filter(Boolean);
+  const n = items.length;
+  React.useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return undefined;
+    const kids = Array.from(box.children);
+    if (!wide) {
+      box.style.height = "";
+      kids.forEach((el) => { el.style.position = ""; el.style.left = ""; el.style.top = ""; el.style.width = ""; });
+      return undefined;
+    }
+    let busy = false;
+    const layout = () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const w = box.clientWidth;
+        const colW = Math.max(0, (w - BRICK_GAP) / 2);
+        const els = Array.from(box.children);
+        els.forEach((el) => { el.style.position = "absolute"; el.style.width = colW + "px"; });
+        const hs = [0, 0];
+        els.forEach((el) => {
+          const c = hs[1] < hs[0] ? 1 : 0; // 同じ高さなら左
+          el.style.left = (c ? colW + BRICK_GAP : 0) + "px";
+          el.style.top = (hs[c] ? hs[c] + BRICK_GAP : 0) + "px";
+          hs[c] = (hs[c] ? hs[c] + BRICK_GAP : 0) + el.offsetHeight;
+        });
+        box.style.height = Math.max(hs[0], hs[1]) + "px";
+      } finally { busy = false; }
+    };
+    layout();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", layout);
+      return () => window.removeEventListener("resize", layout);
+    }
+    const ro = new ResizeObserver(() => layout());
+    ro.observe(box);
+    kids.forEach((el) => ro.observe(el));
+    return () => ro.disconnect();
+  });
+  return (
+    <div ref={boxRef} className={(wide ? "relative " : "space-y-2.5 ") + className} data-ft-brick={wide ? "2" : "1"}>
+      {items.map((ch, i) => <div key={ch.key != null ? ch.key : i}>{ch}</div>)}
+    </div>
+  );
+}
+
 function RecordCard({ r, onClick, hit, selectMode, selected, onLongPress }) {
   const [pressed, go] = useTapThen(onClick);
   const chips = chipRefs(recordRefs(r));
@@ -7538,9 +7611,9 @@ function RecordScreen({ records, onOpenDetail }) {
             <p className="text-[14.5px] text-neutral-500 mt-2">まだ記録はありません</p>
           </div>
         ) : (
-          <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5">
+          <BrickList>
             {recent.map((r) => <RecordCard key={r.id} r={r} onClick={() => onOpenDetail(r)} />)}
-          </div>
+          </BrickList>
         )}
         {recent.length > 0 && (
           <div className="flex flex-col items-center pt-6 pb-2 opacity-75">
@@ -7725,20 +7798,23 @@ function SearchScreen({ records, setRecords, onDeleteMany, openDetail, allKnownT
 
         {searching && <LoadingOverlay label="探しています" />}
         {searching || !searched ? null : (
-        <div key={resultKey} className="ft-seq space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5 lg:items-start">
-          {sortedRecords.length === 0 && (
-            <div className="flex flex-col items-center py-6 lg:col-span-2 ft-noresult">
+        sortedRecords.length === 0 ? (
+          <div key={resultKey} className="ft-seq">
+            <div className="flex flex-col items-center py-6 ft-noresult">
               <Mascot seed="search-empty" size={142} />
               <p className="text-[14.5px] text-neutral-500 mt-1">該当する記録がありません</p>
             </div>
-          )}
+          </div>
+        ) : (
+        <BrickList key={resultKey} className="ft-seq">
           {sortedRecords.map((r) => (
             <RecordCard key={r.id} r={r} hit={applied.keyword.trim()}
               selectMode={selecting} selected={selIds.includes(r.id)}
               onLongPress={selecting ? undefined : () => { setSelecting(true); setSelIds([r.id]); }}
               onClick={() => (selecting ? toggleSel(r.id) : openDetail(r))} />
           ))}
-        </div>
+        </BrickList>
+        )
         )}
       </div>
 
@@ -7956,9 +8032,9 @@ function DayRecordsScreen({ date, records, onClose, onOpenDetail }) {
         ) : (
           <>
             <h3 className="text-[12.5px] font-bold tracking-wider text-th-800/70 uppercase mb-3">{list.length}件の記録</h3>
-            <div className="space-y-2.5 ft-seq lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5">
+            <BrickList className="ft-seq">
               {list.map((r) => <RecordCard key={r.id} r={r} onClick={() => onOpenDetail(r)} />)}
-            </div>
+            </BrickList>
           </>
         )}
       </div>
@@ -7997,15 +8073,15 @@ function BookRecordsScreen({ book, records, onClose, onOpenDetail, defaultSort }
           <p className="text-[12.5px] font-bold tracking-wider text-th-800/70 uppercase">{list.length}件の記録</p>
           <SortToggle value={sortMode} onChange={setSortMode} />
         </div>
-        <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5">
-          {list.length === 0 && (
-            <div className="flex flex-col items-center py-6 lg:col-span-2">
-              <Mascot seed="book-empty" size={142} />
-              <p className="text-[14.5px] text-neutral-500 mt-1">この書を含む記録はまだありません</p>
-            </div>
-          )}
+        {list.length === 0 && (
+          <div className="flex flex-col items-center py-6">
+            <Mascot seed="book-empty" size={142} />
+            <p className="text-[14.5px] text-neutral-500 mt-1">この書を含む記録はまだありません</p>
+          </div>
+        )}
+        <BrickList>
           {list.map((r) => <RecordCard key={r.id} r={r} onClick={() => onOpenDetail(r)} />)}
-        </div>
+        </BrickList>
               </div>
       </div>
     </OverlayScreen>
@@ -9896,9 +9972,9 @@ function BookmarkScreen({ records, onClose, onOpenDetail, defaultSort , zIndex})
             <p className="text-[13.5px] text-neutral-500 mt-2 text-center">ブックマークした記録はありません</p>
           </div>
         ) : (
-          <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5">
+          <BrickList>
             {list.map((r) => <RecordCard key={r.id} r={r} onClick={() => onOpenDetail(r)} />)}
-          </div>
+          </BrickList>
         )}
       </div>
     </div>
@@ -11099,7 +11175,7 @@ function FolderDetail({ folder, records, knownTags, defaultSort, onClose, onChan
               <p className="text-[13.5px] text-neutral-500 mt-2 text-center">まだ記録が入っていません</p>
             </div>
           ) : (
-            <div className="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5 lg:items-start ft-seq">
+            <BrickList className="ft-seq">
               {list.map((r) => {
                 const can = canPick(r);
                 return (
@@ -11110,7 +11186,7 @@ function FolderDetail({ folder, records, knownTags, defaultSort, onClose, onChan
                   </div>
                 );
               })}
-            </div>
+            </BrickList>
           )}
         </div>
         {!selecting && (
@@ -11284,7 +11360,7 @@ const TABS = [
 function BottomNav({ active, onChange }) {
   return (
     <div className="fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 ft-tabbar-wrap">
-      <div className="max-w-lg lg:max-w-5xl mx-auto flex">
+      <div className="max-w-lg lg:max-w-5xl mx-auto flex ft-wide">
         {TABS.map(({ key, label, icon: Icon }) => {
           const isActive = active === key;
           return (
@@ -12807,10 +12883,12 @@ function AppMain() {
         .ft-numgrid-scroll { max-height: 258px; overflow-y: auto; position: relative; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
         .ft-bkgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
         .ft-bk { min-height: 44px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+        /* 横向きでは、タブの画面（ヘッダ・中身・下のタブ）を lg と同じ幅まで広げる（3.5.0〜）。記録は BrickList で2列に */
+        @media (orientation: landscape) and (min-width: 640px) { .ft-wide { max-width: 64rem; } }
         @media (min-width: 520px) { .ft-numgrid { grid-template-columns: repeat(10, minmax(0, 1fr)); } .ft-bkgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
       `}</style>
 
-      <div className="max-w-lg lg:max-w-5xl mx-auto min-h-screen relative ft-page">
+      <div className="max-w-lg lg:max-w-5xl mx-auto min-h-screen relative ft-page ft-wide">
         {/* 入れ物は透明度だけで切り替える。ここで位置を動かすと、中の sticky なヘッダがぶれる */}
         <div key={tab} className="ft-tabswap">
         {tab === "home" && <HomeScreen records={records} prefs={prefs} onOpenBackup={() => setBackupOpen(true)} garden={garden} onStartCycle={() => setPickFruit(true)} onHarvest={harvestFruit} onStartReading={openNewReading} />}
