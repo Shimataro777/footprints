@@ -2829,11 +2829,13 @@ function RecognizedRefs({ text, inline, onPick }) {
      写真の大きさが変わり、✕の位置も動く（押した指の下に別の✕が来る原因にもなる）
    ・上限に達したときの知らせは出さない。ボタンに「あと○枚」「写真は ○ 枚まで」と出ているため。
      出すのは、読み込めない画像があったときだけ
-   ・✕は TapOnceButton で受ける（値が変わるだけのボタン）。白いふちを付けて、白い写真の上でも見えるようにする */
+   ・✕は TapOnceButton で受ける（値が変わるだけのボタン）。白いふちを付けて、白い写真の上でも見えるようにする
+   ・写真そのものを押すと、表示画面と同じ拡大窓（PhotoViewer）で大きく見られる（3.4.0〜） */
 const MAX_IMAGES = 4;
 function ImagesField({ images, onChange, onError }) {
   const fileRef = useRef(null);
   const [busy, setBusy] = useState(false);
+  const [viewer, setViewer] = useState(null); // 大きく見ている写真の番号（3.4.0〜）
   const list = images || [];
   const rest = Math.max(0, MAX_IMAGES - list.length);
   const pick = async (files) => {
@@ -2863,7 +2865,12 @@ function ImagesField({ images, onChange, onError }) {
           {list.map((src, i) => (
             <div key={i} className="relative rounded-2xl overflow-hidden border border-neutral-200 bg-neutral-100"
               style={{ aspectRatio: "1 / 1" }}>
-              <Photo src={src} className="block w-full h-full" style={{ objectFit: "cover" }} />
+              {/* 押すと、表示画面と同じ拡大窓（PhotoViewer）で大きく見る（3.4.0〜）。
+                  ✕はこのボタンの外（となり）に置き、上に重ねている。✕を押しても拡大窓は開かない */}
+              <button type="button" onClick={() => setViewer(i)} aria-label={`写真 ${i + 1} を大きく見る`}
+                className="block w-full h-full ft-tap ft-tap-card" style={{ WebkitTouchCallout: "none" }}>
+                <Photo src={src} className="block w-full h-full" style={{ objectFit: "cover" }} />
+              </button>
               <TapOnceButton onTap={() => onChange(list.filter((_, k) => k !== i))} aria-label="この写真を外す"
                 className="absolute top-1.5 right-1.5 z-10 w-9 h-9 rounded-full bg-black/55 text-white border-2 border-white/90 flex items-center justify-center ft-tap ft-tap-icon">
                 <X size={17} strokeWidth={2.5} />
@@ -2877,6 +2884,7 @@ function ImagesField({ images, onChange, onError }) {
         {busy ? <Spinner size={15} /> : <Plus size={15} />}
         {busy ? "読み込み中" : rest === 0 ? `写真は ${MAX_IMAGES} 枚まで` : `写真を追加（あと${rest}枚）`}
       </button>
+      {viewer !== null && list.length > 0 && <PhotoViewer images={list} index={Math.min(viewer, list.length - 1)} onClose={() => setViewer(null)} />}
     </div>
   );
 }
